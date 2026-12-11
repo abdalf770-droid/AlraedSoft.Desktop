@@ -1,1 +1,100 @@
-dotnet publish $proj.FullName -c Release -r win-x64 -p:PublishSingleFile=true -o ./output
+name: Build Windows EXE (.NET 8)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: 'نوع الحزمة (lite = ~15MB خفيفة | standalone = مستقلة شاملة | both = الاثنتين)'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - lite
+          - standalone
+
+jobs:
+  build-windows-exe:
+    name: Build AlraedSoft.Desktop.exe (win-x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Locate project file
+        id: paths
+        shell: pwsh
+        run: |
+          if (Test-Path "AlraedSoft.Desktop/AlraedSoft.Desktop.csproj") {
+            "csproj=AlraedSoft.Desktop/AlraedSoft.Desktop.csproj" >> $env:GITHUB_OUTPUT
+          } elseif (Test-Path "AlraedSoft_CSharp/AlraedSoft.Desktop/AlraedSoft.Desktop.csproj") {
+            "csproj=AlraedSoft_CSharp/AlraedSoft.Desktop/AlraedSoft.Desktop.csproj" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Error "AlraedSoft.Desktop.csproj not found!"
+            exit 1
+          }
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/AlraedSoft.Desktop.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore NuGet dependencies
+        run: dotnet restore "${{ steps.paths.outputs.csproj }}"
+
+      - name: Publish Lightweight EXE (~15 MB, requires .NET 8 Desktop Runtime)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.edition == 'lite' || inputs.edition == 'both' }}
+        run: |
+          dotnet publish "${{ steps.paths.outputs.csproj }}" `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o publish-lite
+
+      - name: Upload Lightweight EXE Artifact (~15 MB)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.edition == 'lite' || inputs.edition == 'both' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlraedSoft-Lite-EXE
+          path: publish-lite/
+          retention-days: 90
+
+      - name: Publish Standalone EXE (Zero prerequisites)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.edition == 'standalone' || inputs.edition == 'both' }}
+        run: |
+          dotnet publish "${{ steps.paths.outputs.csproj }}" `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o publish-standalone
+
+      - name: Upload Standalone EXE Artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.edition == 'standalone' || inputs.edition == 'both' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlraedSoft-Standalone-EXE
+          path: publish-standalone/
+          retention-days: 90
