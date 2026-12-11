@@ -1,0 +1,75 @@
+name: Build Windows EXE (.NET 8)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-windows-exe:
+    name: Build Standalone AlraedSoft.Desktop.exe (win-x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Locate project file
+        id: paths
+        shell: pwsh
+        run: |
+          if (Test-Path "AlraedSoft.Desktop/AlraedSoft.Desktop.csproj") {
+            "csproj=AlraedSoft.Desktop/AlraedSoft.Desktop.csproj" >> $env:GITHUB_OUTPUT
+            "work_dir=." >> $env:GITHUB_OUTPUT
+          } elseif (Test-Path "AlraedSoft_CSharp/AlraedSoft.Desktop/AlraedSoft.Desktop.csproj") {
+            "csproj=AlraedSoft_CSharp/AlraedSoft.Desktop/AlraedSoft.Desktop.csproj" >> $env:GITHUB_OUTPUT
+            "work_dir=AlraedSoft_CSharp" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Error "AlraedSoft.Desktop.csproj not found!"
+            exit 1
+          }
+
+      - name: Restore NuGet dependencies
+        run: dotnet restore "${{ steps.paths.outputs.csproj }}"
+
+      - name: Build Release configuration
+        run: dotnet build "${{ steps.paths.outputs.csproj }}" -c Release --no-restore
+
+      - name: Publish single-file Windows EXE (win-x64)
+        run: |
+          dotnet publish "${{ steps.paths.outputs.csproj }}" `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o publish
+
+      - name: Prepare portable ZIP archive
+        shell: pwsh
+        run: |
+          if (Test-Path "publish/AlraedSoft.Desktop.exe") {
+            Compress-Archive -Path "publish/*" -DestinationPath "AlraedSoft-Windows-x64.zip" -Force
+            Write-Host "Successfully built publish/AlraedSoft.Desktop.exe"
+          } else {
+            Write-Error "EXE output was not generated."
+            exit 1
+          }
+
+      - name: Upload Windows EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlraedSoft-Windows-EXE
+          path: |
+            publish/
+          retention-days: 90
